@@ -110,24 +110,48 @@
     const target = aimX - paddle.w / 2 + aiError;
     cpu.x += Math.max(-cpuSpeed * dt, Math.min(cpuSpeed * dt, target - cpu.x));
     cpu.x = Math.max(0, Math.min(W - paddle.w, cpu.x));
-    // 경기 시간이 흐를수록 목표 속도를 조금씩 올리고, 각도는 유지해요.
+    // 경기 시간이 흐를수록 목표 속도를 조금씩 올려요.
     ballSpeed = Math.min(720, ballSpeed + 6 * dt);
     const currentSpeed = Math.hypot(ball.vx, ball.vy);
     if (currentSpeed > 0) { const scale = ballSpeed / currentSpeed; ball.vx *= scale; ball.vy *= scale; }
-    ball.x += ball.vx * dt; ball.y += ball.vy * dt;
-    if (ball.x - ball.r < 0 || ball.x + ball.r > W) ball.vx *= -1;
-    if (ball.vy > 0 && ball.y + ball.r >= player.y && ball.y < player.y + paddle.h && ball.x > player.x - ball.r && ball.x < player.x + paddle.w + ball.r) {
-      const offset = (ball.x - (player.x + paddle.w / 2)) / (paddle.w / 2);
-      ball.vy = -Math.abs(ball.vy) * 1.025; ball.vx = offset * 380;
-      const errorRange = difficulty === 'easy' ? 230 : difficulty === 'hard' ? 90 : 150;
-      aiError = (Math.random() - .5) * errorRange;
+
+    // 작은 물리 단계로 나눠 계산해 벽이나 패들을 통과하는 현상을 막아요.
+    const steps = Math.max(1, Math.ceil(dt / (1 / 240)));
+    const step = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      const previousY = ball.y;
+      ball.x += ball.vx * step;
+      ball.y += ball.vy * step;
+
+      if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); }
+      else if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); }
+
+      const cpuFace = cpu.y + paddle.h;
+      if (ball.vy < 0 && previousY - ball.r > cpuFace && ball.y - ball.r <= cpuFace) {
+        if (ball.x + ball.r >= cpu.x && ball.x - ball.r <= cpu.x + paddle.w) {
+          ball.y = cpuFace + ball.r;
+          const offset = Math.max(-1, Math.min(1, (ball.x - (cpu.x + paddle.w / 2)) / (paddle.w / 2)));
+          const angle = offset * (Math.PI / 3);
+          ball.vx = Math.sin(angle) * ballSpeed;
+          ball.vy = Math.cos(angle) * ballSpeed;
+        }
+      }
+
+      if (ball.vy > 0 && previousY + ball.r < player.y && ball.y + ball.r >= player.y) {
+        if (ball.x + ball.r >= player.x && ball.x - ball.r <= player.x + paddle.w) {
+          ball.y = player.y - ball.r;
+          const offset = Math.max(-1, Math.min(1, (ball.x - (player.x + paddle.w / 2)) / (paddle.w / 2)));
+          const angle = offset * (Math.PI / 3);
+          ball.vx = Math.sin(angle) * ballSpeed;
+          ball.vy = -Math.cos(angle) * ballSpeed;
+          const errorRange = difficulty === 'easy' ? 230 : difficulty === 'hard' ? 90 : 150;
+          aiError = (Math.random() - .5) * errorRange;
+        }
+      }
+
+      if (ball.y < -ball.r) { awardPoint(0); return; }
+      if (ball.y > H + ball.r) { awardPoint(1); return; }
     }
-    if (ball.vy < 0 && ball.y - ball.r <= cpu.y + paddle.h && ball.y > cpu.y && ball.x > cpu.x - ball.r && ball.x < cpu.x + paddle.w + ball.r) {
-      const offset = (ball.x - (cpu.x + paddle.w / 2)) / (paddle.w / 2);
-      ball.vy = Math.abs(ball.vy) * 1.015; ball.vx = offset * 350;
-    }
-    if (ball.y < -ball.r) awardPoint(0);
-    if (ball.y > H + ball.r) awardPoint(1);
   }
   function loop(now) {
     if (!running || paused) return;
