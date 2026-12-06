@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>탁구 한 판</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: radial-gradient(ellipse at top, #173b4c, #09131f 65%); color: #f3f8fc; font-family: system-ui, -apple-system, "Malgun Gothic", sans-serif; }
+  main { width: min(900px, 100%); }
+  header { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin: 0 4px 14px; }
+  h1 { margin: 0; font-size: clamp(1.5rem, 4vw, 2.2rem); letter-spacing: -.04em; }
+  .tag { color: #9fc7d8; font-size: .9rem; }
+  .board { position: relative; border: 1px solid #5d8797; border-radius: 18px; overflow: hidden; box-shadow: 0 24px 70px #0008; background: #0b2733; }
+  canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #06151dcc; text-align: center; padding: 20px; }
+  .overlay[hidden] { display: none; }
+  .card { max-width: 430px; }
+  .card h2 { margin: 0 0 8px; font-size: clamp(1.5rem, 5vw, 2.4rem); }
+  .card p { margin: 0 0 18px; color: #c6dce5; line-height: 1.6; }
+  button { border: 0; border-radius: 999px; padding: 12px 24px; background: #ffcc4d; color: #15232a; font-weight: 800; font-size: 1rem; cursor: pointer; }
+  button:hover { background: #ffdc7e; transform: translateY(-1px); }
+  select { margin-left: 5px; padding: 6px 9px; border: 1px solid #456675; border-radius: 8px; background: #203c49; color: #eff9ff; font: inherit; }
+  footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 18px; color: #a9c5d0; font-size: .9rem; padding: 13px 5px 0; }
+  kbd { color: #eff9ff; background: #203c49; border: 1px solid #456675; border-radius: 5px; padding: 2px 6px; font: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>탁구 5판 3선승</h1><div class="tag">11점 · 2점 차 승리(듀스)　<label for="difficulty">AI 난이도</label> <select id="difficulty" aria-label="AI 난이도"><option value="easy" selected>쉬움</option><option value="normal">보통</option><option value="hard">어려움</option></select></div></header>
+  <div class="board">
+    <canvas id="game" width="960" height="540" aria-label="탁구 게임 화면"></canvas>
+    <div class="overlay" id="overlay">
+      <div class="card"><h2 id="headline">AI와 탁구 한 판!</h2><p id="message">먼저 3세트를 따면 승리예요. 한 세트는 11점부터 2점 차로 이겨야 해요.</p><button id="start" type="button">게임 시작</button></div>
+    </div>
+  </div>
+  <footer><span>이동: <kbd>←</kbd> <kbd>→</kbd> 화살표 키</span><span>일시정지: <kbd>Space</kbd></span><span>화면을 눌러도 시작할 수 있어요</span></footer>
+</main>
+<script>
+(() => {
+  const canvas = document.querySelector('#game');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.querySelector('#overlay');
+  const headline = document.querySelector('#headline');
+  const message = document.querySelector('#message');
+  const startButton = document.querySelector('#start');
+  const difficultySelect = document.querySelector('#difficulty');
+  const W = canvas.width, H = canvas.height;
+  const paddle = { w: 112, h: 15, speed: 500 };
+  let player = { x: W / 2 - paddle.w / 2, y: H - 42 };
+  let cpu = { x: W / 2 - paddle.w / 2, y: 27 };
+  let ball = { x: W / 2, y: H / 2, r: 10, vx: 0, vy: 0 };
+  let points = [0, 0], sets = [0, 0], aiError = 0, serveDirection = 1, ballSpeed = 390;
+  let keys = new Set(), running = false, paused = false, last = 0;
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#0b2733'; ctx.fillRect(0, 0, W, H);
+    ctx.setLineDash([12, 14]); ctx.strokeStyle = '#568092'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(20, H / 2); ctx.lineTo(W - 20, H / 2); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#e8f5f7'; ctx.font = '700 27px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(`AI ${sets[1]}세트 · ${points[1]}점     ${points[0]}점 · ${sets[0]}세트 나`, W / 2, 82);
+    ctx.font = '600 18px system-ui'; ctx.fillStyle = '#a9c5d0'; ctx.fillText(`공 속도 x${(ballSpeed / 390).toFixed(1)} · 시간이 지날수록 빨라져요`, W / 2, 112);
+    if (points[0] >= 10 && points[1] >= 10) { ctx.font = '700 20px system-ui'; ctx.fillStyle = '#ffcc4d'; ctx.fillText('듀스 · 2점 차가 나야 세트를 이겨요', W / 2, 140); }
+    ctx.fillStyle = '#70e1c1'; ctx.fillRect(player.x, player.y, paddle.w, paddle.h);
+    ctx.fillStyle = '#ffcc4d'; ctx.fillRect(cpu.x, cpu.y, paddle.w, paddle.h);
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2); ctx.fill();
+  }
+  function serve(direction) {
+    ball.x = W / 2; ball.y = H / 2;
+    const angle = (Math.random() * .7 - .35);
+    ball.vx = Math.sin(angle) * ballSpeed;
+    ball.vy = -Math.cos(angle) * ballSpeed * direction;
+  }
+  function showOverlay(title, text, buttonText) { headline.textContent = title; message.textContent = text; startButton.textContent = buttonText; overlay.hidden = false; }
+  function startGame() {
+    points = [0, 0]; sets = [0, 0]; aiError = 0; ballSpeed = 390;
+    player.x = cpu.x = W / 2 - paddle.w / 2; serveDirection = Math.random() < .5 ? -1 : 1; serve(serveDirection);
+    running = true; paused = false; overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); draw();
+  }
+  function awardPoint(side) {
+    points[side]++;
+    const other = 1 - side;
+    if (points[side] >= 11 && points[side] - points[other] >= 2) {
+      sets[side]++; points = [0, 0];
+      if (sets[side] >= 3) {
+        running = false; paused = false;
+        showOverlay(side === 0 ? '축하해요, 승리!' : 'AI가 이겼어요!', `세트 스코어 ${sets[0]} : ${sets[1]} · 5판 3선승 경기 종료`, '다시 하기');
+        draw(); return;
+      }
+    }
+    serveDirection *= -1; serve(serveDirection); draw();
+  }
+  function update(dt) {
+    if (keys.has('ArrowLeft')) player.x -= paddle.speed * dt;
+    if (keys.has('ArrowRight')) player.x += paddle.speed * dt;
+    player.x = Math.max(0, Math.min(W - paddle.w, player.x));
+    const difficulty = difficultySelect.value;
+    const cpuSpeed = difficulty === 'easy' ? 215 : difficulty === 'hard' ? 440 : 310;
+    // AI는 완벽하지 않아요. 난이도에 따라 예측 위치에 오차가 생겨요.
+    let aimX = W / 2;
+    if (ball.vy < 0) {
+      const timeToPaddle = Math.max(0, (ball.y - (cpu.y + paddle.h)) / -ball.vy);
+      const span = W - 2 * ball.r;
+      let projected = (ball.x + ball.vx * timeToPaddle - ball.r) % (2 * span);
+      if (projected < 0) projected += 2 * span;
+      aimX = ball.r + (projected > span ? 2 * span - projected : projected);
+    }
+    const target = aimX - paddle.w / 2 + aiError;
+    cpu.x += Math.max(-cpuSpeed * dt, Math.min(cpuSpeed * dt, target - cpu.x));
+    cpu.x = Math.max(0, Math.min(W - paddle.w, cpu.x));
+    // 경기 시간이 흐를수록 목표 속도를 조금씩 올리고, 각도는 유지해요.
+    ballSpeed = Math.min(720, ballSpeed + 6 * dt);
+    const currentSpeed = Math.hypot(ball.vx, ball.vy);
+    if (currentSpeed > 0) { const scale = ballSpeed / currentSpeed; ball.vx *= scale; ball.vy *= scale; }
+    ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+    if (ball.x - ball.r < 0 || ball.x + ball.r > W) ball.vx *= -1;
+    if (ball.vy > 0 && ball.y + ball.r >= player.y && ball.y < player.y + paddle.h && ball.x > player.x - ball.r && ball.x < player.x + paddle.w + ball.r) {
+      const offset = (ball.x - (player.x + paddle.w / 2)) / (paddle.w / 2);
+      ball.vy = -Math.abs(ball.vy) * 1.025; ball.vx = offset * 380;
+      const errorRange = difficulty === 'easy' ? 230 : difficulty === 'hard' ? 90 : 150;
+      aiError = (Math.random() - .5) * errorRange;
+    }
+    if (ball.vy < 0 && ball.y - ball.r <= cpu.y + paddle.h && ball.y > cpu.y && ball.x > cpu.x - ball.r && ball.x < cpu.x + paddle.w + ball.r) {
+      const offset = (ball.x - (cpu.x + paddle.w / 2)) / (paddle.w / 2);
+      ball.vy = Math.abs(ball.vy) * 1.015; ball.vx = offset * 350;
+    }
+    if (ball.y < -ball.r) awardPoint(0);
+    if (ball.y > H + ball.r) awardPoint(1);
+  }
+  function loop(now) {
+    if (!running || paused) return;
+    const dt = Math.min((now - last) / 1000, .03); last = now;
+    update(dt); draw(); requestAnimationFrame(loop);
+  }
+  startButton.addEventListener('click', startGame);
+  overlay.addEventListener('click', e => { if (e.target === overlay) startGame(); });
+  window.addEventListener('keydown', e => {
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
+    keys.add(e.key);
+    if (e.code === 'Space' && running) {
+      paused = !paused;
+      if (paused) { showOverlay('잠시 멈춤', 'Space를 눌러 경기를 계속할 수 있어요.', '계속하기'); }
+      else { overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); }
+    } else if (e.code === 'Space' && paused) { paused = false; overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); }
+  });
+  window.addEventListener('keyup', e => keys.delete(e.key));
+  draw();
+})();
+</script>
+</body>
+</html>
