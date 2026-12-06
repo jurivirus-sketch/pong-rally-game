@@ -51,7 +51,7 @@
   let player = { x: W / 2 - paddle.w / 2, y: H - 42 };
   let cpu = { x: W / 2 - paddle.w / 2, y: 27 };
   let ball = { x: W / 2, y: H / 2, r: 10, vx: 0, vy: 0 };
-  let points = [0, 0], sets = [0, 0], aiError = 0, serveDirection = 1, ballSpeed = 390;
+  let points = [0, 0], sets = [0, 0], aiError = 0, nextServer = 0, awaitingServe = false, ballSpeed = 390;
   let keys = new Set(), running = false, paused = false, last = 0;
 
   function draw() {
@@ -75,9 +75,17 @@
   }
   function showOverlay(title, text, buttonText) { headline.textContent = title; message.textContent = text; startButton.textContent = buttonText; overlay.hidden = false; }
   function startGame() {
-    points = [0, 0]; sets = [0, 0]; aiError = 0; ballSpeed = 390;
-    player.x = cpu.x = W / 2 - paddle.w / 2; serveDirection = Math.random() < .5 ? -1 : 1; serve(serveDirection);
+    points = [0, 0]; sets = [0, 0]; aiError = 0; ballSpeed = 390; awaitingServe = false;
+    player.x = cpu.x = W / 2 - paddle.w / 2;
+    nextServer = Math.random() < .5 ? 0 : 1;
+    serve(nextServer === 0 ? 1 : -1);
     running = true; paused = false; overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); draw();
+  }
+  function launchServe() {
+    if (!awaitingServe) return;
+    serve(nextServer === 0 ? 1 : -1);
+    awaitingServe = false; running = true; paused = false; overlay.hidden = true;
+    last = performance.now(); requestAnimationFrame(loop); draw();
   }
   function awardPoint(side) {
     points[side]++;
@@ -85,12 +93,17 @@
     if (points[side] >= 11 && points[side] - points[other] >= 2) {
       sets[side]++; points = [0, 0];
       if (sets[side] >= 3) {
-        running = false; paused = false;
+        running = false; paused = false; awaitingServe = false;
         showOverlay(side === 0 ? '축하해요, 승리!' : 'AI가 이겼어요!', `세트 스코어 ${sets[0]} : ${sets[1]} · 5판 3선승 경기 종료`, '다시 하기');
         draw(); return;
       }
     }
-    serveDirection *= -1; serve(serveDirection); draw();
+    nextServer = 1 - side; // 득점하지 못한 쪽이 다음 서브를 해요.
+    awaitingServe = true; running = false; paused = false;
+    const scorer = side === 0 ? '내가 득점했어요.' : 'AI가 득점했어요.';
+    const serverName = nextServer === 0 ? '내 서브' : 'AI 서브';
+    showOverlay(serverName, `${scorer} Space를 누르면 다음 서브를 시작해요.`, 'Space로 서브');
+    draw();
   }
   function update(dt) {
     if (keys.has('ArrowLeft')) player.x -= paddle.speed * dt;
@@ -158,16 +171,18 @@
     const dt = Math.min((now - last) / 1000, .03); last = now;
     update(dt); draw(); requestAnimationFrame(loop);
   }
-  startButton.addEventListener('click', startGame);
-  overlay.addEventListener('click', e => { if (e.target === overlay) startGame(); });
+  startButton.addEventListener('click', () => { if (awaitingServe) launchServe(); else startGame(); });
+  overlay.addEventListener('click', e => { if (e.target === overlay) { if (awaitingServe) launchServe(); else startGame(); } });
   window.addEventListener('keydown', e => {
     if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
     keys.add(e.key);
-    if (e.code === 'Space' && running) {
+    if (e.code === 'Space' && awaitingServe) {
+      launchServe();
+    } else if (e.code === 'Space' && running) {
       paused = !paused;
       if (paused) { showOverlay('잠시 멈춤', 'Space를 눌러 경기를 계속할 수 있어요.', '계속하기'); }
       else { overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); }
-    } else if (e.code === 'Space' && paused) { paused = false; overlay.hidden = true; last = performance.now(); requestAnimationFrame(loop); }
+    }
   });
   window.addEventListener('keyup', e => keys.delete(e.key));
   draw();
